@@ -1,0 +1,93 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Tele de la sala</title>
+<style>
+  html, body { margin: 0; height: 100%; background: #000; overflow: hidden; }
+  iframe { position: fixed; top: 0; left: 0; width: 100%; height: 100%; border: 0; background: #000; }
+  #falta { position: fixed; top: 0; left: 0; width: 100%; height: 100%; display: none;
+           align-items: center; justify-content: center; color: #fff; text-align: center;
+           font: 700 6vw/1.2 Arial, sans-serif; padding: 4vw; box-sizing: border-box; }
+</style>
+</head>
+<body>
+<div id="falta">Falta la dirección de la tele</div>
+<script>
+(function () {
+  'use strict';
+  var DIEZ_MIN = 10 * 60 * 1000;
+  var PREFIJO = 'https://script.google.com/';
+  var MOTIVOS = ['sinDatos', 'manana'];
+
+  // Dirección de la tele: va detrás de «#», con encodeURIComponent (así no viaja a GitHub).
+  var tele = '';
+  try { tele = decodeURIComponent(location.hash.slice(1)); } catch (e) { tele = ''; }
+  if (tele.indexOf(PREFIJO) !== 0) {
+    document.getElementById('falta').style.display = 'flex';
+    return;
+  }
+
+  // Motivo de la vuelta (solo los dos conocidos), que se pasa a la tele para su diario.
+  var motivo = new URLSearchParams(location.search).get('recarga');
+  if (MOTIVOS.indexOf(motivo) < 0) motivo = null;
+  // Se quita de la dirección: un «Actualizar» a mano cuenta como «Al abrirla».
+  try { history.replaceState(null, '', location.pathname + location.hash); } catch (e) {}
+
+  var marco = document.createElement('iframe');
+  marco.setAttribute('allow', 'fullscreen; autoplay');
+  marco.src = tele + (motivo ? (tele.indexOf('?') >= 0 ? '&' : '?') + 'recarga=' + motivo : '');
+  document.body.appendChild(marco);
+
+  // Último aviso de la tele («me he puesto al día»); solo de Google.
+  var ultimoAviso = Date.now();
+  window.addEventListener('message', function (ev) {
+    var host = '';
+    try { host = new URL(ev.origin).hostname; } catch (e) { return; }
+    if (!/\.googleusercontent\.com$/.test(host)) return;
+    if (ev.data && ev.data.tele === 'aldia') ultimoAviso = Date.now();
+  });
+
+  // Día de las 07:00 de Madrid al que pertenece un instante (antes de las 07:00 cuenta el día anterior).
+  function diaDe07(ms) {
+    var p = {};
+    new Intl.DateTimeFormat('en-GB', { timeZone: 'Europe/Madrid', year: 'numeric', month: '2-digit',
+      day: '2-digit', hour: '2-digit', hour12: false }).formatToParts(new Date(ms))
+      .forEach(function (x) { p[x.type] = x.value; });
+    var hora = parseInt(p.hour, 10) % 24;
+    var t = Date.UTC(parseInt(p.year, 10), parseInt(p.month, 10) - 1, parseInt(p.day, 10));
+    if (hora < 7) t -= 86400000;
+    return new Date(t).toISOString().slice(0, 10);
+  }
+  var diaAbierta = diaDe07(Date.now());
+
+  function guardado(k) { try { return sessionStorage.getItem(k); } catch (e) { return null; } }
+  function guardar(k, v) { try { sessionStorage.setItem(k, v); } catch (e) {} }
+
+  function volver(porque) {
+    location.replace(location.pathname + '?recarga=' + porque + location.hash);
+  }
+
+  setInterval(function () {
+    var ahora = Date.now();
+    // Cada mañana a las 07:00 (Madrid), una vez, si la portada estaba abierta desde antes.
+    var dia = diaDe07(ahora);
+    if (dia !== diaAbierta && guardado('teleManana') !== dia) {
+      guardar('teleManana', dia);
+      volver('manana');
+      return;
+    }
+    // Diez minutos sin ponerse al día y con conexión; sin repetir antes de otros diez.
+    if (ahora - ultimoAviso >= DIEZ_MIN && navigator.onLine) {
+      var antes = parseInt(guardado('teleIntento') || '0', 10);
+      if (ahora - antes >= DIEZ_MIN) {
+        guardar('teleIntento', String(ahora));
+        volver('sinDatos');
+      }
+    }
+  }, 30000);
+})();
+</script>
+</body>
+</html>
